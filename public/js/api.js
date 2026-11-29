@@ -54,7 +54,8 @@ const API = (() => {
     listComments: (id) => request('GET', '/api/trips/' + id + '/comments'),
     addComment: (id, content) => request('POST', '/api/trips/' + id + '/comments', { content }),
     deleteComment: (id) => request('DELETE', '/api/comments/' + id),
-    // 天气
+    // 地理编码与天气
+    geocode: (query) => request('GET', '/api/geocode?q=' + encodeURIComponent(query)),
     weather: (params) => {
       const q = new URLSearchParams(params).toString();
       return request('GET', '/api/weather?' + q);

@@ -157,13 +157,14 @@ const Detail = (() => {
 
   async function loadExtras(t) {
     const loc = pickLocation(t);
-    initMap(loc, t.destination);
-    const box = document.getElementById('weatherBox');
-    if (loc) {
-      loadWeatherByLocation(loc, t.destination);
-    } else if (box) {
-      box.innerHTML = '<span style="color:var(--ink-soft);font-size:13px">未填写地点，暂无天气信息</span>';
+    const query = t.destination || loc;
+    let point = null;
+    let geoError = '';
+    if (query) {
+      try { point = await API.geocode(query); } catch (e) { geoError = e.message; }
     }
+    initMap(query, point, geoError);
+    loadWeatherByLocation(query, point);
   }
 
   function pickLocation(t) {
@@ -175,37 +176,76 @@ const Detail = (() => {
     return t.destination || '';
   }
 
-  async function initMap(loc, destination) {
+  // 高德瓦片使用 GCJ-02 坐标，需将地理编码返回的 WGS-84 坐标纠偏；境外坐标保持不变
+  function transformLat(x, y) {
+    let ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+    ret += (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0;
+    ret += (20.0 * Math.sin(y * Math.PI) + 40.0 * Math.sin(y / 3.0 * Math.PI)) * 2.0 / 3.0;
+    ret += (160.0 * Math.sin(y / 12.0 * Math.PI) + 320 * Math.sin(y * Math.PI / 30.0)) * 2.0 / 3.0;
+    return ret;
+  }
+
+  function transformLng(x, y) {
+    let ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+    ret += (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0;
+    ret += (20.0 * Math.sin(x * Math.PI) + 40.0 * Math.sin(x / 3.0 * Math.PI)) * 2.0 / 3.0;
+    ret += (150.0 * Math.sin(x / 12.0 * Math.PI) + 300.0 * Math.sin(x / 30.0 * Math.PI)) * 2.0 / 3.0;
+    return ret;
+  }
+
+  function wgs84ToGcj02(lat, lng) {
+    if (lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271) return [lat, lng];
+    const a = 6378245.0;
+    const ee = 0.00669342162296594323;
+    let dLat = transformLat(lng - 105.0, lat - 35.0);
+    let dLng = transformLng(lng - 105.0, lat - 35.0);
+    const radLat = lat / 180.0 * Math.PI;
+    let magic = Math.sin(radLat);
+    magic = 1 - ee * magic * magic;
+    const sqrtMagic = Math.sqrt(magic);
+    dLat = (dLat * 180.0) / ((a * (1 - ee)) / (magic * sqrtMagic) * Math.PI);
+    dLng = (dLng * 180.0) / (a / sqrtMagic * Math.cos(radLat) * Math.PI);
+    return [lat + dLat, lng + dLng];
+  }
+
+  function initMap(query, point, geoError) {
     const tip = document.getElementById('mapTip');
+    const el = document.getElementById('map');
+    if (!tip || !el) return;
+    if (!query) {
+      tip.textContent = '未填写地点，暂无法展示地图';
+      el.innerHTML = '<div style="height:100%;display:grid;place-items:center;color:var(--ink-soft)">📍 暂无位置信息</div>';
+      return;
+    }
+    if (!point) {
+      tip.textContent = geoError ? '地图加载失败（' + geoError + '）' : '未找到该地点的坐标';
+      return;
+    }
     try {
-      const query = destination || loc;
-      if (!query) { tip.textContent = '未填写地点，暂无法展示地图'; document.getElementById('map').innerHTML = '<div style="height:100%;display:grid;place-items:center;color:var(--ink-soft)">📍 暂无位置信息</div>'; return; }
-      const res = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(query));
-      const data = await res.json();
-      if (!data || !data.length) { tip.textContent = '未找到该地点的坐标'; return; }
-      const { lat, lon, display_name } = data[0];
-      const el = document.getElementById('map');
+      const [lat, lng] = wgs84ToGcj02(Number(point.lat), Number(point.lon));
       if (map) { map.remove(); map = null; }
-      map = L.map(el).setView([lat, lon], 12);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
-      L.marker([lat, lon]).addTo(map).bindPopup(UI.escapeHtml(query)).openPopup();
-      tip.textContent = display_name;
+      map = L.map(el).setView([lat, lng], 12);
+      L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {
+        subdomains: '1234', maxZoom: 18, attribution: '© AutoNavi 高德地图',
+      }).addTo(map);
+      L.marker([lat, lng]).addTo(map).bindPopup(UI.escapeHtml(query)).openPopup();
+      tip.textContent = point.display_name || query;
     } catch (e) {
       tip.textContent = '地图加载失败（' + e.message + '）';
     }
   }
 
-  async function loadWeatherByLocation(loc, destination) {
+  async function loadWeatherByLocation(query, point) {
     const box = document.getElementById('weatherBox');
+    if (!box) return;
+    if (!query) {
+      box.innerHTML = '<span style="color:var(--ink-soft);font-size:13px">未填写地点，暂无天气信息</span>';
+      return;
+    }
     try {
-      // 先用地点名 geocode 拿坐标再查天气，失败则用 city 参数
-      let w;
-      try {
-        const res = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(destination || loc));
-        const data = await res.json();
-        if (data && data.length) w = await API.weather({ lat: data[0].lat, lng: data[0].lon });
-      } catch {}
-      if (!w) w = await API.weather({ city: destination || loc });
+      const w = point
+        ? await API.weather({ lat: point.lat, lng: point.lon })
+        : await API.weather({ city: query });
       box.innerHTML = renderWeather(w);
     } catch (e) {
       box.innerHTML = `<span style="color:var(--ink-soft);font-size:13px">天气查询失败：${UI.escapeHtml(e.message)}</span>`;

@@ -15,6 +15,7 @@ app.use('/api/auth', require('./routes/auth'));
 app.use('/api/trips', require('./routes/trips').router);
 app.use('/api', require('./routes/comments'));
 app.use('/api/weather', require('./routes/weather'));
+app.use('/api/geocode', require('./routes/geocode'));
 app.use('/api/fx', require('./routes/fx'));
 
 // 分享链接查看（公开）
