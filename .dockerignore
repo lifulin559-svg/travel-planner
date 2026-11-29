@@ -1,0 +1,9 @@
+node_modules
+node-runtime
+.git
+.gitignore
+deploy
+*.log
+.env
+server/.env
+server/node_modules
